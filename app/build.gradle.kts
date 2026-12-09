@@ -510,6 +510,57 @@ androidComponents {
     }
 }
 
+// Stage the externally built Android ARM64 Cloudflared PIE binary only when explicitly supplied.
+abstract class PrepareCloudflaredArm64JniLibs : org.gradle.api.DefaultTask() {
+    @get:org.gradle.api.tasks.InputFile
+    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.NONE)
+    abstract val nativeLibrary: org.gradle.api.file.RegularFileProperty
+
+    @get:org.gradle.api.tasks.OutputDirectory
+    abstract val outputDirectory: org.gradle.api.file.DirectoryProperty
+
+    @org.gradle.api.tasks.TaskAction
+    fun stageLibrary() {
+        val source = nativeLibrary.get().asFile
+        check(source.isFile) { "Cloudflared binary does not exist: $source" }
+        val abiDirectory = outputDirectory.get().asFile.resolve("arm64-v8a")
+        check(abiDirectory.isDirectory || abiDirectory.mkdirs()) {
+            "Could not create Cloudflared JNI directory: $abiDirectory"
+        }
+        val target = abiDirectory.resolve("libcloudflared.so")
+        source.copyTo(target, overwrite = true)
+        check(target.setExecutable(true, false)) {
+            "Could not mark staged Cloudflared binary executable: $target"
+        }
+        check(target.length() == source.length()) { "Staged Cloudflared binary size mismatch." }
+    }
+}
+
+val cloudflaredBinary = providers.gradleProperty("cloudflaredBinary")
+androidComponents.onVariants { variant ->
+    if (cloudflaredBinary.isPresent) {
+        val prepareCloudflaredJniLibs = tasks.register<PrepareCloudflaredArm64JniLibs>(
+            "prepareCloudflaredArm64JniLibs" + variant.name.replaceFirstChar { it.uppercase() }
+        ) {
+            nativeLibrary.set(
+                layout.file(
+                    cloudflaredBinary.map { binaryPath ->
+                        val binary = file(binaryPath)
+                        require(binary.isAbsolute) { "cloudflaredBinary must be an absolute path: " + binaryPath }
+                        binary
+                    }
+                )
+            )
+            outputDirectory.set(
+                layout.buildDirectory.dir("generated/cloudflaredJniLibs/" + variant.name)
+            )
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(
+            prepareCloudflaredJniLibs,
+            PrepareCloudflaredArm64JniLibs::outputDirectory,
+        )
+    }
+}
 tasks.withType<Test> {
     useJUnitPlatform()
     // AboutLegalNoticesTest reads these files; declare them so a change re-runs the tests instead of being served

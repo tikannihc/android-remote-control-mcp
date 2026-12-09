@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""ARCMCP developer workflow entry point."""
+
+from devtools.cli import main
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
