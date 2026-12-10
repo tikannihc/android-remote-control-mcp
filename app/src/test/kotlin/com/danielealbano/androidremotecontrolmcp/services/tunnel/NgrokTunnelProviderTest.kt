@@ -14,6 +14,7 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
@@ -217,6 +218,40 @@ class NgrokTunnelProviderTest {
                 provider.start(8080, ServerConfig(ngrokAuthtoken = "test-token"))
 
                 assertTrue(provider.status.value is TunnelStatus.Error)
+                verify(exactly = 1) { mockSession.close() }
+            }
+
+        @Test
+        fun `start cleans session and propagates cancellation when forwarder creation is cancelled`() =
+            runTest {
+                val mockHttpBuilder =
+                    mockk<HttpBuilder> {
+                        every { forward(any<URL>()) } throws CancellationException("forwarder creation cancelled")
+                    }
+                val mockSession =
+                    mockk<Session> {
+                        every { httpEndpoint() } returns mockHttpBuilder
+                        every { close() } just Runs
+                    }
+                val mockBuilder =
+                    mockk<Session.Builder> {
+                        every { metadata(any()) } returns this
+                        every { connect() } returns mockSession
+                    }
+
+                mockkStatic(Session::class)
+                every { Session.withAuthtoken("test-token") } returns mockBuilder
+
+                val provider = createProvider()
+                var cancellationPropagated = false
+                try {
+                    provider.start(8080, ServerConfig(ngrokAuthtoken = "test-token"))
+                } catch (_: CancellationException) {
+                    cancellationPropagated = true
+                }
+
+                assertTrue(cancellationPropagated)
+                assertEquals(TunnelStatus.Disconnected, provider.status.value)
                 verify(exactly = 1) { mockSession.close() }
             }
 

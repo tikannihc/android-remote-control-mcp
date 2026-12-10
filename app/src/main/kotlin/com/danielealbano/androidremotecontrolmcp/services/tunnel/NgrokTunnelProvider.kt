@@ -8,7 +8,9 @@ import com.danielealbano.androidremotecontrolmcp.data.model.TunnelProviderType
 import com.danielealbano.androidremotecontrolmcp.data.model.TunnelStatus
 import com.ngrok.Forwarder
 import com.ngrok.Session
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,6 +89,10 @@ class NgrokTunnelProvider
                                 providerType = TunnelProviderType.NGROK,
                             )
                     }
+                } catch (e: CancellationException) {
+                    cleanup()
+                    _status.value = TunnelStatus.Disconnected
+                    throw e
                 } catch (
                     @Suppress("TooGenericExceptionCaught") e: Exception,
                 ) {
@@ -119,7 +125,7 @@ class NgrokTunnelProvider
             val currentSession = session
 
             try {
-                withContext(Dispatchers.IO) {
+                withContext(NonCancellable + Dispatchers.IO) {
                     try {
                         currentForwarder?.close()
                     } catch (e: Exception) {
