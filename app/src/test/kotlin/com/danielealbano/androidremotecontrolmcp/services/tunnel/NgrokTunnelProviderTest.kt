@@ -193,6 +193,34 @@ class NgrokTunnelProviderTest {
             }
 
         @Test
+        fun `start closes session when forwarder creation fails`() =
+            runTest {
+                val mockHttpBuilder =
+                    mockk<HttpBuilder> {
+                        every { forward(any<URL>()) } throws java.io.IOException("forwarder creation failed")
+                    }
+                val mockSession =
+                    mockk<Session> {
+                        every { httpEndpoint() } returns mockHttpBuilder
+                        every { close() } just Runs
+                    }
+                val mockBuilder =
+                    mockk<Session.Builder> {
+                        every { metadata(any()) } returns this
+                        every { connect() } returns mockSession
+                    }
+
+                mockkStatic(Session::class)
+                every { Session.withAuthtoken("test-token") } returns mockBuilder
+
+                val provider = createProvider()
+                provider.start(8080, ServerConfig(ngrokAuthtoken = "test-token"))
+
+                assertTrue(provider.status.value is TunnelStatus.Error)
+                verify(exactly = 1) { mockSession.close() }
+            }
+
+        @Test
         fun `start with invalid authtoken sets error status`() =
             runTest {
                 val mockBuilder =
@@ -227,6 +255,41 @@ class NgrokTunnelProviderTest {
 
                 provider.stop()
 
+                assertEquals(TunnelStatus.Disconnected, provider.status.value)
+            }
+
+        @Test
+        fun `stop closes session even when forwarder close fails`() =
+            runTest {
+                val mockForwarder =
+                    mockk<Forwarder.Endpoint> {
+                        every { url } returns "https://test.ngrok-free.app"
+                        every { close() } throws java.io.IOException("forwarder close failed")
+                    }
+                val mockHttpBuilder =
+                    mockk<HttpBuilder> {
+                        every { forward(any<URL>()) } returns mockForwarder
+                    }
+                val mockSession =
+                    mockk<Session> {
+                        every { httpEndpoint() } returns mockHttpBuilder
+                        every { close() } just Runs
+                    }
+                val mockBuilder =
+                    mockk<Session.Builder> {
+                        every { metadata(any()) } returns this
+                        every { connect() } returns mockSession
+                    }
+
+                mockkStatic(Session::class)
+                every { Session.withAuthtoken("test-token") } returns mockBuilder
+
+                val provider = createProvider()
+                provider.start(8080, ServerConfig(ngrokAuthtoken = "test-token"))
+                provider.stop()
+
+                verify(exactly = 1) { mockForwarder.close() }
+                verify(exactly = 1) { mockSession.close() }
                 assertEquals(TunnelStatus.Disconnected, provider.status.value)
             }
 

@@ -99,26 +99,43 @@ class NgrokTunnelProvider
 
         override suspend fun stop() {
             mutex.withLock {
-                if (session == null) return
+                if (session == null && forwarder == null) return
 
-                @Suppress("TooGenericExceptionCaught")
                 try {
-                    withContext(Dispatchers.IO) {
-                        forwarder?.close()
-                        session?.close()
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error closing ngrok session", e)
-                } finally {
                     cleanup()
+                } finally {
                     _status.value = TunnelStatus.Disconnected
                 }
             }
         }
 
-        private fun cleanup() {
-            forwarder = null
-            session = null
+        /**
+         * Closes each ngrok resource independently so a forwarder-close failure cannot
+         * prevent the parent session from being closed. References are cleared even if
+         * cleanup is interrupted.
+         */
+        private suspend fun cleanup() {
+            val currentForwarder = forwarder
+            val currentSession = session
+
+            try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        currentForwarder?.close()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error closing ngrok forwarder", e)
+                    }
+
+                    try {
+                        currentSession?.close()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error closing ngrok session", e)
+                    }
+                }
+            } finally {
+                forwarder = null
+                session = null
+            }
         }
 
         companion object {
